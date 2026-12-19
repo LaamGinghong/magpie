@@ -250,25 +250,19 @@ func readToolNotes() (ToolNotes, error) {
 	if err := json.Unmarshal(b, &fields); err != nil {
 		return ToolNotes{}, fmt.Errorf("%s: %w", toolsPath(), err)
 	}
-	var structured bool
-	if raw, ok := fields["tools"]; ok {
-		var names map[string]json.RawMessage
-		structured = json.Unmarshal(raw, &names) == nil && names != nil
-	}
-	if _, named := fields["serverNames"]; named {
-		structured = true
-	}
+	_, hasTools := fields["tools"]
+	_, hasNames := fields["serverNames"]
+	structured := hasTools || hasNames
 	if structured {
-		if err := json.Unmarshal(b, &out); err != nil || out.Tools == nil {
-			return ToolNotes{}, fmt.Errorf("%s: malformed tool note", toolsPath())
+		if err := json.Unmarshal(b, &out); err == nil && out.Tools != nil {
+			return ToolNotes{Tools: out.Tools, ServerNames: out.ServerNames}, nil
 		}
-		return ToolNotes{Tools: out.Tools, ServerNames: out.ServerNames}, nil
 	}
 	var legacy map[string][]string
-	if err := json.Unmarshal(b, &legacy); err != nil {
-		return ToolNotes{}, fmt.Errorf("%s: %w", toolsPath(), err)
+	if err := json.Unmarshal(b, &legacy); err == nil {
+		return ToolNotes{Tools: legacy}, nil
 	}
-	return ToolNotes{Tools: legacy}, nil
+	return ToolNotes{}, fmt.Errorf("%s: malformed tool note", toolsPath())
 }
 
 // NotedTools reads the last host load without starting it. A note that

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -255,6 +256,23 @@ func TestPluginToolsDefaultServerName(t *testing.T) {
 	ok(t)(Sync())
 	if l, _ := load(); l.server("other-search-plugin") == nil || l.server("other-search").Plugin != "" {
 		t.Fatalf("name conflict: %+v", l.MCP)
+	}
+}
+
+func TestPluginToolsRemovedWithoutANote(t *testing.T) {
+	hubSandbox(t)
+	f := fakePluginTools(t, search1api)
+	ok(t)(Sync())
+	if l, _ := load(); l.server("search1api") == nil {
+		t.Fatal("no adopted plugin server")
+	}
+	old := toolsNoted
+	toolsNoted = func() (plugin.ToolNotes, error) { return plugin.ToolNotes{}, fs.ErrNotExist }
+	t.Cleanup(func() { toolsNoted = old })
+	f.specs = nil
+	ok(t)(Sync())
+	if l, _ := load(); l.server("search1api") != nil || len(l.PluginsOffered) != 0 {
+		t.Fatalf("a removed plugin with no note was kept: %+v", l.MCP)
 	}
 }
 

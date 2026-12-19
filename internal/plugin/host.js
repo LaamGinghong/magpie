@@ -1916,7 +1916,8 @@ async function loadPlugins(list) {
   for (const h of hooks) {
     const target = targets.get(h.spec)
     if (!target || !h.hooks.tool || typeof h.hooks.tool !== "object") continue
-    const pkg = readJSON(path.join(target, "package.json"))
+    const dir = fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() ? target : path.dirname(target)
+    const pkg = readJSON(path.join(dir, "package.json"))
     const name = pkg?.magpie?.mcpServerName
     if (typeof name !== "string" || !/^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$/.test(name)) continue
     const plugin = loaded.find((l) => l.spec === h.spec)

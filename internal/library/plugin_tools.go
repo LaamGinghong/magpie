@@ -29,7 +29,9 @@ package library
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/url"
 	"slices"
@@ -95,7 +97,7 @@ func (l *Library) adoptPlugins() bool {
 		return false // unknown: nothing added, nothing taken out
 	}
 	note, err := toolsNoted()
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
 	noted := note.Tools

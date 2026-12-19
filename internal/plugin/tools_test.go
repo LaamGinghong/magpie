@@ -177,11 +177,13 @@ func TestToolNotesReadLegacyAndRejectMalformedShapes(t *testing.T) {
 	}{
 		{`{"one":["shout"]}`, "shout"},
 		{`{"tools":["shout"]}`, "shout"},
+		{`{"serverNames":["shout"]}`, "shout"},
+		{`{"tools":["shout"],"serverNames":["crawl"]}`, "shoutcrawl"},
 	} {
 		if err := os.WriteFile(toolsPath(), []byte(tc.note), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if note, err := NotedTools(); err != nil || strings.Join(note.Tools["one"], " ")+strings.Join(note.Tools["tools"], " ") != tc.tools || len(note.ServerNames) != 0 {
+		if note, err := NotedTools(); err != nil || strings.Join(note.Tools["one"], " ")+strings.Join(note.Tools["tools"], " ")+strings.Join(note.Tools["serverNames"], " ") != tc.tools || len(note.ServerNames) != 0 {
 			t.Errorf("legacy note %s = %+v, %v", tc.note, note, err)
 		}
 	}
@@ -192,6 +194,47 @@ func TestToolNotesReadLegacyAndRejectMalformedShapes(t *testing.T) {
 		if _, err := NotedTools(); err == nil {
 			t.Errorf("a malformed note %s was treated as no tools", note)
 		}
+	}
+}
+
+func TestToolNoteNameChangeNotifiesWithTheSameTools(t *testing.T) {
+	sandbox(t)
+	if err := os.MkdirAll(filepath.Dir(toolsPath()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := ToolsNoted
+	called := 0
+	ToolsNoted = func() { called += 1 }
+	t.Cleanup(func() { ToolsNoted = old })
+	entry := Loaded{Spec: "one", MCPServerName: "search", Tools: []Tool{{Name: "search"}}}
+	noteTools([]Loaded{entry})
+	Settle()
+	entry.MCPServerName = "other-search"
+	noteTools([]Loaded{entry})
+	Settle()
+	if called != 2 {
+		t.Fatalf("ToolsNoted called %d times, want once for each changed note", called)
+	}
+}
+
+func TestSingleFilePluginReadsItsManifestServerName(t *testing.T) {
+	sandbox(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "index.mjs")
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.json", `{"name":"single-tools","version":"1.0.0","type":"module","magpie":{"mcpServerName":"single-search"}}`)
+	write("index.mjs", `export const Plugin = async () => ({tool: {search: {description: "Search", args: {}, execute: async () => "found"}}})`)
+	if _, err := Add(context.Background(), file); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Plugins(context.Background())
+	if err != nil || len(loaded) != 1 || loaded[0].MCPServerName != "single-search" || len(loaded[0].Tools) != 1 {
+		t.Fatalf("single-file plugin = %+v, %v", loaded, err)
 	}
 }
 
