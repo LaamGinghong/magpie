@@ -21,6 +21,7 @@ type fakePlugins struct {
 	off   bool
 	err   error
 	ran   []string
+	names map[string]string
 }
 
 func fakePluginTools(t *testing.T, specs ...string) *fakePlugins {
@@ -35,12 +36,12 @@ func fakePluginTools(t *testing.T, specs ...string) *fakePlugins {
 		}
 		return l, f.err
 	}
-	toolsNoted = func() map[string][]string {
+	toolsNoted = func() (plugin.ToolNotes, error) {
 		m := map[string][]string{}
 		for _, s := range f.specs {
 			m[s] = []string{"crawl", "search"}
 		}
-		return m
+		return plugin.ToolNotes{Tools: m, ServerNames: f.names}, nil
 	}
 	pluginToolsOf = func(_ context.Context, name string) ([]plugin.Tool, error) {
 		for _, s := range f.specs {
@@ -205,6 +206,55 @@ func TestPluginToolsServerComesAndGoes(t *testing.T) {
 	l, _ = load()
 	if s := l.server("search1api-plugin"); s == nil || s.Plugin == "" || l.server("search1api").Plugin != "" {
 		t.Fatalf("beside the user's search1api: %+v", l.MCP)
+	}
+}
+
+// A package may name its default server without changing its plugin id,
+// tool address or tools. A user's existing name is never overwritten, and
+// a conflicting name falls back to the same free-name rule as any server.
+func TestPluginToolsDefaultServerName(t *testing.T) {
+	hubSandbox(t)
+	f := fakePluginTools(t, search1api)
+	fake := fakeStdio(t, "ok", nil)
+	fake.Agents = []string{"claude"}
+	ok(t)(SaveServer("", *fake))
+	ok(t)(SetMCPHub(true))
+	f.names = map[string]string{search1api: "web-search"}
+	ok(t)(Sync())
+	l, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := l.server("web-search")
+	if s == nil || s.Plugin != "@magpie-community/tools-search1api" || l.server("search1api") != nil {
+		t.Fatalf("named plugin server: %+v", l.MCP)
+	}
+	if s.URL != strings.TrimRight(gateway.URL(), "/")+gateway.ToolsMCPOne+"search1api" {
+		t.Errorf("tool address changed: %s", s.URL)
+	}
+	res, err := (theHub{}).Call(context.Background(), "claude", "web-search", "search", json.RawMessage(`{"query":"magpie"}`))
+	if err != nil || hubText(t, res) != `found {"query":"magpie"}` {
+		t.Fatalf("search through the named server: %s %v", res, err)
+	}
+
+	ok(t)(SaveServer("web-search", *s))
+	s.Name = "mine"
+	ok(t)(SaveServer("web-search", *s))
+	f.names[search1api] = "new-default"
+	ok(t)(Sync())
+	if l, _ := load(); l.server("mine") == nil || l.server("new-default") != nil {
+		t.Fatalf("the user's name was overwritten: %+v", l.MCP)
+	}
+
+	ok(t)(RemoveServer("mine"))
+	ok(t)(SaveServer("", Server{Name: "other-search", Transport: "http", URL: "https://example.com/mcp"}))
+	f.specs = nil
+	ok(t)(Sync())
+	f.specs = []string{search1api}
+	f.names[search1api] = "other-search"
+	ok(t)(Sync())
+	if l, _ := load(); l.server("other-search-plugin") == nil || l.server("other-search").Plugin != "" {
+		t.Fatalf("name conflict: %+v", l.MCP)
 	}
 }
 

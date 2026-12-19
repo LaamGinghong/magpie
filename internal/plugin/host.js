@@ -372,7 +372,7 @@ let prefer = {}
 let chosen = {}
 const hooks = [] // {spec, hooks}
 const gatewayHooks = [] // {spec, options, onRequest}
-const loaded = [] // {spec, id, error}
+const loaded = [] // {spec, id, error, mcpServerName}
 const loaders = new Map() // account → options the auth loader returned
 // infos are info's answers a request is given, by account: built once, not
 // for every fetch, which asked the plugin's models hook (its vendor, once
@@ -1911,6 +1911,16 @@ async function loadPlugins(list) {
       onResponse: r.gateway.onResponse, onSignIn: r.gateway.onSignIn,
       state: { calls: 0, failures: 0, totalMillis: 0, lastOutcome: "idle", lastBytes: 0 } })
     if (!isPi) loaded.push({ spec: p.spec })
+  }
+  const targets = new Map(list.map((p) => [p.spec, p.target]))
+  for (const h of hooks) {
+    const target = targets.get(h.spec)
+    if (!target || !h.hooks.tool || typeof h.hooks.tool !== "object") continue
+    const pkg = readJSON(path.join(target, "package.json"))
+    const name = pkg?.magpie?.mcpServerName
+    if (typeof name !== "string" || !/^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$/.test(name)) continue
+    const plugin = loaded.find((l) => l.spec === h.spec)
+    if (plugin && !plugin.error) plugin.mcpServerName = name
   }
   config = { provider: {}, ...structuredClone(userConfig) }
   ownConfig = new Map()

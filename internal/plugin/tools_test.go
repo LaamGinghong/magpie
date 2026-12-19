@@ -36,6 +36,9 @@ func TestPluginTools(t *testing.T) {
 	if len(pts) != 1 || pts[0].Spec != abs {
 		t.Fatalf("tools = %+v", pts)
 	}
+	if note, err := NotedTools(); err != nil || note.ServerNames[abs] != "example-search" {
+		t.Fatalf("noted server name = %+v, %v", note.ServerNames, err)
+	}
 	by := map[string]Tool{}
 	var names []string
 	for _, x := range pts[0].Tools {
@@ -143,12 +146,52 @@ func TestPluginTools(t *testing.T) {
 	if got := ToolNames()[abs]; strings.Join(got, " ") != "add ended fail look shout sleep snap wait" {
 		t.Errorf("ToolNames = %v", got)
 	}
+	oldNote, err := os.ReadFile(toolsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolsPath(), []byte(`{"`+abs+`":["shout"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noteTools([]Loaded{{Spec: abs, MCPServerName: "example-search", Tools: []Tool{{Name: "shout"}}}})
+	if got, _ := os.ReadFile(toolsPath()); string(got) == string(oldNote) || !strings.Contains(string(got), `"serverNames"`) {
+		t.Errorf("an unchanged tool list kept the old note: %s", got)
+	}
 	// a note that can't be read is not known
 	if err := os.WriteFile(toolsPath(), []byte("{half"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ToolsOn(); err == nil {
 		t.Error("a corrupt note counted as no tools")
+	}
+}
+
+func TestToolNotesReadLegacyAndRejectMalformedShapes(t *testing.T) {
+	sandbox(t)
+	if err := os.MkdirAll(filepath.Dir(toolsPath()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		note  string
+		tools string
+	}{
+		{`{"one":["shout"]}`, "shout"},
+		{`{"tools":["shout"]}`, "shout"},
+	} {
+		if err := os.WriteFile(toolsPath(), []byte(tc.note), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if note, err := NotedTools(); err != nil || strings.Join(note.Tools["one"], " ")+strings.Join(note.Tools["tools"], " ") != tc.tools || len(note.ServerNames) != 0 {
+			t.Errorf("legacy note %s = %+v, %v", tc.note, note, err)
+		}
+	}
+	for _, note := range []string{`{"tools":{"one":1}}`, `{"tools":["shout"],"serverNames":1}`, `{half`} {
+		if err := os.WriteFile(toolsPath(), []byte(note), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NotedTools(); err == nil {
+			t.Errorf("a malformed note %s was treated as no tools", note)
+		}
 	}
 }
 

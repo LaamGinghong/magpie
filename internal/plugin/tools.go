@@ -175,6 +175,7 @@ var toolsMu sync.Mutex
 // noteTools notes which plugins the host loaded give tools, written whole.
 func noteTools(loaded []Loaded) {
 	m := map[string][]string{}
+	serverNames := map[string]string{}
 	for _, l := range loaded {
 		if l.Error != "" || len(l.Tools) == 0 {
 			continue
@@ -184,8 +185,18 @@ func noteTools(loaded []Loaded) {
 			names = append(names, t.Name)
 		}
 		m[l.Spec] = names
+		if l.MCPServerName != "" {
+			serverNames[l.Spec] = l.MCPServerName
+		}
 	}
-	b, _ := json.MarshalIndent(m, "", "  ")
+	var out any = m
+	if len(serverNames) > 0 {
+		out = struct {
+			Tools       map[string][]string `json:"tools"`
+			ServerNames map[string]string   `json:"serverNames"`
+		}{Tools: m, ServerNames: serverNames}
+	}
+	b, _ := json.MarshalIndent(out, "", "  ")
 	toolsMu.Lock()
 	defer toolsMu.Unlock()
 	old, err := steady.ReadFile(toolsPath())
@@ -219,6 +230,53 @@ var toolsNoting sync.WaitGroup
 // own then (library/plugin_tools.go), which can't be imported here.
 var ToolsNoted func()
 
+// ToolNotes are the last loaded plugins' tools and their requested default
+// Library server names. A name is never a plugin id or a tool address.
+type ToolNotes struct {
+	Tools       map[string][]string
+	ServerNames map[string]string
+}
+
+func readToolNotes() (ToolNotes, error) {
+	b, err := steady.ReadFile(toolsPath())
+	if err != nil {
+		return ToolNotes{}, err
+	}
+	var out struct {
+		Tools       map[string][]string `json:"tools"`
+		ServerNames map[string]string   `json:"serverNames"`
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		return ToolNotes{}, fmt.Errorf("%s: %w", toolsPath(), err)
+	}
+	var structured bool
+	if raw, ok := fields["tools"]; ok {
+		var names map[string]json.RawMessage
+		structured = json.Unmarshal(raw, &names) == nil && names != nil
+	}
+	if _, named := fields["serverNames"]; named {
+		structured = true
+	}
+	if structured {
+		if err := json.Unmarshal(b, &out); err != nil || out.Tools == nil {
+			return ToolNotes{}, fmt.Errorf("%s: malformed tool note", toolsPath())
+		}
+		return ToolNotes{Tools: out.Tools, ServerNames: out.ServerNames}, nil
+	}
+	var legacy map[string][]string
+	if err := json.Unmarshal(b, &legacy); err != nil {
+		return ToolNotes{}, fmt.Errorf("%s: %w", toolsPath(), err)
+	}
+	return ToolNotes{Tools: legacy}, nil
+}
+
+// NotedTools reads the last host load without starting it. A note that
+// cannot be read or parsed is unknown, never no tools.
+func NotedTools() (ToolNotes, error) {
+	return readToolNotes()
+}
+
 // ReadList is plugins.json, or an error when it couldn't be read or
 // parsed: the plugins installed are then unknown, never none. No file is
 // no plugin.
@@ -241,20 +299,16 @@ func ReadList() (List, error) {
 // host last loaded them. A note that can't be read or parsed is an error:
 // not known.
 func ToolsOn() (int, error) {
-	b, err := steady.ReadFile(toolsPath())
+	note, err := readToolNotes()
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, err
 	}
-	var m map[string][]string
-	if err := json.Unmarshal(b, &m); err != nil {
-		return 0, fmt.Errorf("%s: %w", toolsPath(), err)
-	}
 	n := 0
 	for _, e := range Load().Plugins {
-		if !e.Off && len(m[e.Spec]) > 0 {
+		if !e.Off && len(note.Tools[e.Spec]) > 0 {
 			n++
 		}
 	}
@@ -264,16 +318,12 @@ func ToolsOn() (int, error) {
 // ToolNames are the tools noted for each plugin, by spec, sorted: what the
 // Plugins page shows for a plugin whose host isn't running.
 func ToolNames() map[string][]string {
-	b, err := steady.ReadFile(toolsPath())
+	note, err := readToolNotes()
 	if err != nil {
 		return nil
 	}
-	var m map[string][]string
-	if json.Unmarshal(b, &m) != nil {
-		return nil
-	}
-	for _, v := range m {
+	for _, v := range note.Tools {
 		sort.Strings(v)
 	}
-	return m
+	return note.Tools
 }

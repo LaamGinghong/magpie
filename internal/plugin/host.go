@@ -727,6 +727,9 @@ type Loaded struct {
 	ServedBy map[string]string `json:"servedBy,omitempty"`
 	// Tools are the tools its tool hook gives (tools.go)
 	Tools []Tool `json:"tools,omitempty"`
+	// MCPServerName is the default Library server name its package
+	// manifest asks for; the plugin's identity and tool address are unchanged.
+	MCPServerName string `json:"mcpServerName,omitempty"`
 	// Searches are the web search APIs its search hook gives (search.go)
 	Searches []SearchDef `json:"searches,omitempty"`
 	// ReadsSkills says its package.json's magpie.permissions asks for

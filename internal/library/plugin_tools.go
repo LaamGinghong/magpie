@@ -48,7 +48,7 @@ var (
 	pluginToolsOf    = gateway.PluginToolsOf
 	runPluginToolOf  = gateway.RunPluginToolOf
 	pluginsInstalled = plugin.ReadList
-	toolsNoted       = plugin.ToolNames
+	toolsNoted       = func() (plugin.ToolNotes, error) { return plugin.NotedTools() }
 )
 
 func init() {
@@ -94,7 +94,11 @@ func (l *Library) adoptPlugins() bool {
 	if err != nil {
 		return false // unknown: nothing added, nothing taken out
 	}
-	noted := toolsNoted()
+	note, err := toolsNoted()
+	if err != nil {
+		return false
+	}
+	noted := note.Tools
 	installed := map[string]bool{}
 	for _, e := range pl.Plugins {
 		installed[plugin.Name(e.Spec)] = true
@@ -120,7 +124,11 @@ func (l *Library) adoptPlugins() bool {
 		if slices.ContainsFunc(l.MCP, func(s *Server) bool { return s.Plugin == name }) {
 			continue
 		}
-		l.MCP = append(l.MCP, &Server{Name: l.freeName(gateway.ToolPrefix(e.Spec)), Transport: "http",
+		serverName := gateway.ToolPrefix(e.Spec)
+		if requested := note.ServerNames[e.Spec]; requested != "" {
+			serverName = requested
+		}
+		l.MCP = append(l.MCP, &Server{Name: l.freeName(serverName), Transport: "http",
 			URL: pluginURL(gateway.URL(), e.Spec), Plugin: name, Local: true, Agents: l.hubAgents()})
 	}
 	// the gateway's address, which the check and the page use, as it is now

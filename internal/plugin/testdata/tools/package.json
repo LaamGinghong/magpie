@@ -2,5 +2,6 @@
   "name": "opencode-tools-example",
   "version": "1.0.0",
   "type": "module",
-  "main": "index.js"
+  "main": "index.js",
+  "magpie": { "mcpServerName": "example-search" }
 }
