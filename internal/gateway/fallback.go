@@ -3780,7 +3780,7 @@ type holdWriter struct {
 	// (emptyEnded, #6712, #7446); spoke says the held
 	// reply has said something, read whole (wantWhole) past its first
 	// content
-	emptyFails, spoke bool
+	emptyFails, lengthFails, lengthCut, spoke bool
 
 	// canned reads the held reply's text for a filter's canned line
 	// said as all of it (cannedRefusals, #10389)
@@ -4816,6 +4816,13 @@ func (h *holdWriter) settle() {
 		// (emptyEnded), read in the same parse as for a refusal
 		h.failure, h.failMsg = http.StatusBadGateway, emptyEnded
 		return
+	}
+	if h.lengthFails && h.status < 400 {
+		if reason := wholeTruncatedReason(h.held.Bytes()); reason != "" {
+			h.failure, h.failMsg = http.StatusBadGateway, incompleteReply+" ("+reason+")"
+			h.lengthCut, h.noRetry = true, true
+			return
+		}
 	}
 	if h.status < 400 {
 		// a 200 that is only an error fails as that error's own status
@@ -6251,6 +6258,45 @@ func readWhole(b []byte) (msg string, refused, empty bool) {
 		}
 	}
 	return "", false, empty
+}
+
+func wholeTruncatedReason(b []byte) string {
+	var v struct {
+		StopReason       string `json:"stop_reason"`
+		Status           string `json:"status"`
+		IncompleteDetail *struct {
+			Reason string `json:"reason"`
+		} `json:"incomplete_details"`
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+		Candidates []struct {
+			FinishReason string `json:"finishReason"`
+		} `json:"candidates"`
+	}
+	if json.Unmarshal(b, &v) != nil {
+		return ""
+	}
+	for _, choice := range v.Choices {
+		if choice.FinishReason == "length" || choice.FinishReason == "max_tokens" {
+			return choice.FinishReason
+		}
+	}
+	if v.StopReason == "max_tokens" {
+		return v.StopReason
+	}
+	if v.Status == "incomplete" && v.IncompleteDetail != nil {
+		switch v.IncompleteDetail.Reason {
+		case "max_output_tokens", "max_tokens":
+			return v.IncompleteDetail.Reason
+		}
+	}
+	for _, candidate := range v.Candidates {
+		if candidate.FinishReason == "MAX_TOKENS" {
+			return candidate.FinishReason
+		}
+	}
+	return ""
 }
 
 // geminiPartAnswers tells whether a Gemini part answers anything: text

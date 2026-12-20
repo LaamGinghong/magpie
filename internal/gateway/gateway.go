@@ -5456,6 +5456,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// next member while one is left (emptyEnded, #6712); the last
 		// one's goes as it came
 		hw.emptyFails = isGroup && !last && !pass
+		hw.lengthFails = isGroup && !last && !pass
 		// WorkBuddy's 400 11133 goes to the next one too (wbModelState)
 		hw.p = c.p
 		// Claude's and GPT's reasoning is held for a refusal after it only
@@ -6213,7 +6214,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			provider.Retire(c.p.ID, c.model)
 		}
 		outgrew := false // a failure that didn't say so was the request's length
-		if !hw.passing && !hw.refused && hw.code() >= 400 {
+		if !hw.passing && !hw.refused && !hw.lengthCut && hw.code() >= 400 {
 			size := func() int {
 				req, err := parse(from, attemptBody)
 				if err != nil {
@@ -6720,7 +6721,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			i--
 			continue
 		}
-		if voidFor != c.who()+"|"+c.model && roomless && !voidRoomed && !hw.passing && hw.failed() && bodyHas(hw.errBody(), cutVoidWords) && s.voidRoomOf(c.p.ID, c.model) > 0 {
+		if !last && !hw.passing && hw.failed() && hw.lengthCut {
+			if other == nil {
+				other = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
+			}
+			try.Fail = failOther
+			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+			skipped = append(skipped, c.label()+": "+call.Error)
+			continue
+		}
+		if voidFor != c.who()+"|"+c.model && roomless && !voidRoomed && !hw.emptyFails && !hw.passing && hw.failed() && bodyHas(hw.errBody(), cutVoidWords) && s.voidRoomOf(c.p.ID, c.model) > 0 {
 			// the request named no reply limit and the API's own default
 			// cut the reply having said nothing (noteVoid): the same one
 			// is asked again, at once, for the room its model has —
