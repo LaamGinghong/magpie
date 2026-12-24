@@ -98,7 +98,7 @@ func TestWindowPanels(t *testing.T) {
 	}
 	write(`{"name":"p","magpie":{"panels":[
 		{"slot":"usage","file":"ui/usage.html","title":"Spend"},
-		{"slot":"provider","file":"ui/prov.html"},
+		{"slot":"provider","file":"ui/prov.html","unframed":true,"visibleOption":"cache_keepalive"},
 		{"slot":"nowhere","file":"ui/usage.html"},
 		{"slot":"usage","file":"../secret.html"},
 		{"slot":"usage","file":"ui/missing.html"},
@@ -114,6 +114,12 @@ func TestWindowPanels(t *testing.T) {
 	}
 	if want := []string{"usage:Spend:usage.html", "provider::prov.html"}; !slices.Equal(got, want) {
 		t.Errorf("panels %v, want %v", got, want)
+	}
+	if w.Panels[0].Unframed || !w.Panels[1].Unframed {
+		t.Errorf("unframed panels %v, %v; only provider opts in", w.Panels[0].Unframed, w.Panels[1].Unframed)
+	}
+	if w.Panels[1].VisibleOption != "cache_keepalive" {
+		t.Errorf("visible option %q", w.Panels[1].VisibleOption)
 	}
 	if !slices.Equal(w.Reads, []string{"providers:list"}) {
 		t.Errorf("reads %v", w.Reads)

@@ -324,7 +324,7 @@ page of its own. Both come from package.json and are read by
 `plugin.Window` ([`page.go`](../../internal/plugin/page.go)); neither
 starts a Bun host.
 
-- **Panels.** `magpie.panels: [{slot, file, title}]`, at most 8 a plugin
+- **Panels.** `magpie.panels: [{slot, file, title, unframed?, visibleOption?}]`, at most 8 a plugin
   (`maxPanels`), each `slot` one of `plugin.PanelSlots`: `agents` (the end
   of the Agents page), `usage` (the end of Usage's Overview), `settings` (a
   Plugins tab in Settings, shown only while a panel is in it, in the tab
@@ -333,7 +333,11 @@ starts a Bun host.
   Advanced, the title in the names column; the panel lists the ids of the
   providers its plugin gives, from `plugin.Listed()`, and shows only in
   their editors, or in every saved provider's when the plugin gives none).
-  `file` is an .html in
+  `unframed: true` removes the window's card border and aligns a provider
+  row's heading with its first line. `visibleOption` names a boolean
+  provider option: the panel shows only while that switch is on, including
+  an unsaved edit. Other panels stay framed and visible. Presentation is
+  loaded on demand, outside the core script budget. `file` is an .html in
   the plugin's folder (`plugin.FileIn`). `GET /api/plugin-panels` lists an
   on plugin's panels in plugins.json order, each with a token of its own
   (`pageToken(spec + "\x00panel\x00" + i)`), served under the same policy

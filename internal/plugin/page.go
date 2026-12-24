@@ -67,11 +67,13 @@ type ServiceSpec struct {
 // PanelSpec is a panel a plugin adds to one of magpie's own pages: a
 // part of that page, drawn by the plugin's HTML in a frame of its own.
 type PanelSpec struct {
-	Slot   string // one of PanelSlots
-	Title  string // "" when it names none
-	Titles map[string]string
-	File   string // the panel's HTML, inside the plugin's folder
-	Dir    string // the folder the panel's files are served from: File's
+	Slot          string // one of PanelSlots
+	Title         string // "" when it names none
+	Titles        map[string]string
+	File          string // the panel's HTML, inside the plugin's folder
+	Dir           string // the folder the panel's files are served from: File's
+	Unframed      bool   // draws without the window's card border
+	VisibleOption string // provider option that must be on to show the panel
 }
 
 // ActionSpec is an item a plugin adds to one of magpie's menus
@@ -92,6 +94,7 @@ var ActionMenus = []string{"provider", "agent"}
 // actionID is what an action's id is: short, of lower-case letters,
 // digits and dashes, so the page can switch on it
 var actionID = lazyre.New(`^[a-z0-9][a-z0-9-]{0,39}$`)
+var visibleOptionKey = lazyre.New(`^[A-Za-z0-9_-]{1,40}$`)
 
 // maxActions is how many actions one plugin adds, at most.
 const maxActions = 8
@@ -155,16 +158,18 @@ func Window(target string) (w *WindowSpec, only bool) {
 		return nil, false
 	}
 	type part struct {
-		Title     string          `json:"title"`
-		Titles    json.RawMessage `json:"titles"`
-		File      string          `json:"file"`
-		Icon      string          `json:"icon"`
-		Slot      string          `json:"slot"`
-		Replaces  string          `json:"replaces"`
-		ID        string          `json:"id"`
-		Menu      string          `json:"menu"`
-		Service   json.RawMessage `json:"service"`
-		KeepAlive json.RawMessage `json:"keepAlive"`
+		Title         string          `json:"title"`
+		Titles        json.RawMessage `json:"titles"`
+		File          string          `json:"file"`
+		Icon          string          `json:"icon"`
+		Slot          string          `json:"slot"`
+		Replaces      string          `json:"replaces"`
+		ID            string          `json:"id"`
+		Menu          string          `json:"menu"`
+		Service       json.RawMessage `json:"service"`
+		KeepAlive     json.RawMessage `json:"keepAlive"`
+		Unframed      json.RawMessage `json:"unframed"`
+		VisibleOption any             `json:"visibleOption"`
 	}
 	var pkg struct {
 		Main    string          `json:"main"`
@@ -214,7 +219,11 @@ func Window(target string) (w *WindowSpec, only bool) {
 		if !ok || !slices.Contains(PanelSlots, slot) {
 			continue
 		}
-		w.Panels = append(w.Panels, PanelSpec{Slot: slot, Title: strings.TrimSpace(pn.Title), Titles: titles(pn.Titles), File: file, Dir: filepath.Dir(file)})
+		visibleOption, _ := pn.VisibleOption.(string)
+		if !visibleOptionKey.MatchString(visibleOption) {
+			visibleOption = ""
+		}
+		w.Panels = append(w.Panels, PanelSpec{Slot: slot, Title: strings.TrimSpace(pn.Title), Titles: titles(pn.Titles), File: file, Dir: filepath.Dir(file), Unframed: string(pn.Unframed) == "true", VisibleOption: strings.TrimSpace(visibleOption)})
 	}
 	// an action opens the plugin's page, so a plugin with none has no
 	// action; an id given twice is the first's

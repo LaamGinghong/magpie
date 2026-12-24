@@ -24,6 +24,8 @@
   const pages = new Map(); // key → { entry, frame, hello, timer, shown, idle, busy }
   const panels = new Map(); // frame → { entry, frame, context, hello, timer, body }
   let panelList = []; // /api/plugin-panels: every panel of a plugin on
+  let presentPanels = () => {};
+  import("./panelpresent.js").then(m => { presentPanels = m.present; for (const p of panels.values()) presentPanels(p.entry); });
   let ctx = null;
   // a built-in page → the plugin's page in its place (magpie.page.replaces)
   let replaced = new Map();
@@ -471,6 +473,7 @@
     const parts = list.map((e) => {
       const sec = el("section", "plugin-panel");
       sec.dataset.panel = e.key;
+      sec.hidden = !!e.visibleOption;
       const head = el("div", "row-head");
       head.append(el("span", "label", titled(e)));
       if (titled(e) !== e.name) head.append(el("span", "note", e.name));
@@ -481,6 +484,7 @@
     });
     box.replaceChildren(...parts);
     box.hidden = !parts.length;
+    for (const e of list) presentPanels(e);
     // Settings' Plugins tab comes or goes with its panels, in the sidebar too
     if (name === "settings" && typeof setSetTab === "function") { setSetTab(setTab); navSubs(); }
   }
@@ -496,7 +500,6 @@
     fill(box);
     return box;
   };
-
   // a page's markup written after the panels came (a built-in page
   // registered late, or put back by Try again): its slots filled now
   magpie.fillSlots = (root) => { for (const box of root.querySelectorAll(".plugin-slot[data-slot]")) fill(box); };
