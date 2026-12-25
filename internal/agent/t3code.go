@@ -615,7 +615,14 @@ func t3CodexPut(path, gw string) error {
 // catalog for magpie's Codex instance, when it changed.
 func t3CodexCatalogPut(path string) error {
 	cat := t3CodexCatalog(path)
-	b := codexcat.CatalogAt(magpieModels("t3code"), "")
+	ms := magpieModels("t3code")
+	home, _ := os.UserHomeDir()
+	local, _ := codexLocalBundled(here(home), ms, false)
+	b := codexcat.CatalogUsedWith(ms, codexcat.CatalogOptions{
+		Audio:              codexcat.ReadersAudio(),
+		LocalBundled:       local,
+		AllowLocalMessages: false,
+	})
 	if cur, err := os.ReadFile(cat); err == nil && bytes.Equal(cur, b) {
 		return nil
 	}

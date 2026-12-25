@@ -105,8 +105,17 @@ func syncCodexCatalogIn(dir string) error {
 		}
 	}
 	var b []byte
+	home, _ := os.UserHomeDir()
 	if name == "magpie-models.json" {
-		b = codexcat.CatalogUsed(magpieModels("codex"), cfg.Effort, []string{cfg.Model})
+		ms := magpieModels("codex")
+		local, _ := codexLocalBundled(here(home), ms, false)
+		b = codexcat.CatalogUsedWith(ms, codexcat.CatalogOptions{
+			Effort:             cfg.Effort,
+			Used:               []string{cfg.Model},
+			Audio:              codexcat.ReadersAudio(),
+			LocalBundled:       local,
+			AllowLocalMessages: false,
+		})
 	} else {
 		// The default home's live backend list belongs to its account.
 		// Keep this account's native (bare) slugs and their metadata;
@@ -135,7 +144,13 @@ func syncCodexCatalogIn(dir string) error {
 			own = append(own, m)
 		}
 		more := provider.CodexListedBeside(native)
-		all := append(own, codexcat.EntriesAt(more, len(own)+100, cfg.Effort)...)
+		local, _ := codexLocalBundled(here(home), more, false)
+		all := append(own, codexcat.EntriesAtWith(more, len(own)+100, codexcat.CatalogOptions{
+			Effort:             cfg.Effort,
+			Audio:              codexcat.ReadersAudio(),
+			LocalBundled:       local,
+			AllowLocalMessages: false,
+		})...)
 		if order, ok := provider.CodexOrder(); ok {
 			codexcat.Order(all, order)
 		}

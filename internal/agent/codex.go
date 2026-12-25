@@ -386,7 +386,16 @@ func codexOn(at place, path, catalogPath, deskPath string) (a *Agent, threads fu
 		// with the bare slugs of a ChatGPT account's own models, which the
 		// reset after a takeover sets the model back to
 		// (codexcat.WithBareSlugs)
-		return codexcat.WithBareSlugs(codexcat.CatalogUsedAudio(magpieModels(at.list("codex")), get("model_reasoning_effort"), usage.CodexUsed(), codexAudioAt(at)))
+		ms := magpieModels(at.list("codex"))
+		rs := codexReaders(at)
+		local, allowMsgs := codexLocalBundledWith(at, rs, ms, true)
+		return codexcat.WithBareSlugs(codexcat.CatalogUsedWith(ms, codexcat.CatalogOptions{
+			Effort:             get("model_reasoning_effort"),
+			Used:               usage.CodexUsed(),
+			Audio:              codexAudioOf(rs),
+			LocalBundled:       local,
+			AllowLocalMessages: allowMsgs,
+		}))
 	}
 	ownList := func() []byte {
 		cur, _ := edit.Read(catalogPath)

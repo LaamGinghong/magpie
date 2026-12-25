@@ -71,24 +71,140 @@ func longestPrefix(id string, slugs func(func(string) bool)) string {
 	return best
 }
 
+// LocalBundledEntry holds the read-only official fields extracted from the
+// local Codex binary's bundled catalog (`codex debug models --bundled`).
+// It is never merged into CacheEntries() so ownEntry and ownTiers remain
+// strictly tied to models_cache.json.
+type LocalBundledEntry struct {
+	BaseInstructions string
+	// Messages is shared and read only; callers must clone before mutating.
+	Messages                  map[string]any
+	ToolMode                  string
+	MultiAgentReasoningEffort string
+}
+
+// CatalogOptions configures CatalogUsedWith and EntriesAtWith.
+type CatalogOptions struct {
+	Effort string
+	Used   []string
+	Audio  bool
+	// LocalBundled holds entries probed from a locally installed Codex binary.
+	// Left nil for default/portable/gateway catalogs.
+	LocalBundled map[string]LocalBundledEntry
+	// AllowLocalMessages gates whether LocalBundled[slug].Messages is copied
+	// into generated entries. Only set when every local Codex reader sharing
+	// the catalog is known to be at least as new as the probed binary.
+	AllowLocalMessages bool
+}
+
+// HasOpenAIModel reports without disk I/O whether ms contains any non-vendor
+// OpenAI model (directly or inside a routing group) that could use local
+// bundled Codex metadata.
+func HasOpenAIModel(ms []catalog.Model) bool {
+	for _, m := range ms {
+		if len(m.Codex) > 0 && catalog.CodexEntry(m.Codex) {
+			continue
+		}
+		if strings.HasPrefix(m.ID, "group/") {
+			for _, member := range m.Members {
+				if !strings.HasPrefix(member, "group/") && openAIModel(member) {
+					return true
+				}
+			}
+			continue
+		}
+		if openAIModel(m.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+// NeedsLocalBundled reports whether rendering ms could benefit from probing a
+// local Codex binary's bundled catalog: at least one non-vendor OpenAI model
+// slug in ms (including members of routing groups) has no matching entry with
+// instructions in own (models_cache.json).
+func NeedsLocalBundled(ms []catalog.Model, own map[string]map[string]any) bool {
+	check := func(id string) bool {
+		if strings.HasPrefix(id, "group/") || !openAIModel(id) {
+			return false
+		}
+		slug := strings.ToLower(id[strings.LastIndex(id, "/")+1:])
+		if s := longestPrefix(slug, maps.Keys(own)); s != "" {
+			if t, _ := ownText(own[s]); t != "" {
+				return false
+			}
+		}
+		return true
+	}
+	for _, m := range ms {
+		if len(m.Codex) > 0 && catalog.CodexEntry(m.Codex) {
+			continue
+		}
+		if strings.HasPrefix(m.ID, "group/") {
+			for _, member := range m.Members {
+				if check(member) {
+					return true
+				}
+			}
+			continue
+		}
+		if check(m.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+func ownText(e map[string]any) (string, map[string]any) {
+	msgs, _ := e["model_messages"].(map[string]any)
+	text, _ := e["base_instructions"].(string)
+	if text == "" {
+		text, _ = msgs["instructions_template"].(string)
+	}
+	return text, msgs
+}
+
+func localBundledText(e LocalBundledEntry, allowMsgs bool) (string, map[string]any) {
+	if e.BaseInstructions == "" {
+		return "", nil
+	}
+	if allowMsgs && len(e.Messages) > 0 {
+		return e.BaseInstructions, e.Messages
+	}
+	return e.BaseInstructions, nil
+}
+
+func localBundledKeysWithBase(local map[string]LocalBundledEntry) func(func(string) bool) {
+	return func(yield func(string) bool) {
+		for k, e := range local {
+			if e.BaseInstructions != "" && !yield(k) {
+				return
+			}
+		}
+	}
+}
+
 // officialFor is the instructions official Codex sends for the model a
 // magpie model serves, and the model_messages they come with, never a
 // word of magpie's. The model is the id's own model (mycpa/gpt-6-astra,
 // openai/gpt-6-astra on a relay, a found auto/gpt-6.1-sol), matched as
 // Codex matches a slug (longestPrefix) against Codex's own entries: those
 // of the ChatGPT account it last listed (models_cache.json, own), which
-// are this Codex version's and carry model_messages too, else its bundled
+// are this Codex version's and carry model_messages too, else the local
+// Codex binary's bundled catalog when supplied (local, carrying
+// model_messages only when allowMsgs is true), else the embedded bundled
 // catalog's (bundled, instructions alone, whose model_messages may not be
 // the shape an older Codex reads). A routing group takes its members'
 // instructions (and model_messages) when every member resolves to the
 // same ones, so a group of one model on several providers runs on that
 // model's text; one that may hand a turn to different texts takes Prompt,
 // as a model no entry matches (unknown to Codex) does.
-func officialFor(own map[string]map[string]any, m catalog.Model) (string, map[string]any) {
+func officialFor(own map[string]map[string]any, local map[string]LocalBundledEntry, allowMsgs bool, m catalog.Model) (string, map[string]any) {
 	if strings.HasPrefix(m.ID, "group/") {
-		return officialGroup(own, m.Members)
+		return officialGroup(own, local, allowMsgs, m.Members)
 	}
-	return officialIn(own, m.ID, true)
+	return officialIn(own, local, allowMsgs, m.ID, true)
 }
 
 // officialGroup is officialFor for a routing group: the text and
@@ -96,13 +212,13 @@ func officialFor(own map[string]map[string]any, m catalog.Model) (string, map[st
 // same ones. Prompt and none when any two differ, and for a group with
 // no member ids (one of another magpie's list), as the group itself may
 // hand a turn to any of its members (#10198).
-func officialGroup(own map[string]map[string]any, members []string) (string, map[string]any) {
+func officialGroup(own map[string]map[string]any, local map[string]LocalBundledEntry, allowMsgs bool, members []string) (string, map[string]any) {
 	if len(members) == 0 {
 		return Prompt, nil
 	}
-	text, msgs := officialIn(own, members[0], true)
+	text, msgs := officialIn(own, local, allowMsgs, members[0], true)
 	for _, id := range members[1:] {
-		t, ms := officialIn(own, id, true)
+		t, ms := officialIn(own, local, allowMsgs, id, true)
 		if t != text || !reflect.DeepEqual(ms, msgs) {
 			return Prompt, nil
 		}
@@ -114,20 +230,21 @@ func officialGroup(own map[string]map[string]any, members []string) (string, map
 // entry Codex has taking its generation's text only when newer is set.
 // A group/ id carries one model's id alone: officialFor resolves it by
 // its members, and Official (newer false) gives Prompt.
-func officialIn(own map[string]map[string]any, id string, newer bool) (string, map[string]any) {
+func officialIn(own map[string]map[string]any, local map[string]LocalBundledEntry, allowMsgs bool, id string, newer bool) (string, map[string]any) {
 	if strings.HasPrefix(id, "group/") {
 		return Prompt, nil
 	}
 	slug := strings.ToLower(id[strings.LastIndex(id, "/")+1:])
 	if s := longestPrefix(slug, maps.Keys(own)); s != "" {
-		e := own[s]
-		msgs, _ := e["model_messages"].(map[string]any)
-		text, _ := e["base_instructions"].(string)
-		if text == "" {
-			text, _ = msgs["instructions_template"].(string)
-		}
-		if text != "" {
+		if text, msgs := ownText(own[s]); text != "" {
 			return text, msgs
+		}
+	}
+	if len(local) > 0 {
+		if s := longestPrefix(slug, localBundledKeysWithBase(local)); s != "" {
+			if text, msgs := localBundledText(local[s], allowMsgs); text != "" {
+				return text, msgs
+			}
 		}
 	}
 	if s := longestPrefix(slug, maps.Keys(bundled())); s != "" {
@@ -144,17 +261,14 @@ func officialIn(own map[string]map[string]any, id string, newer bool) (string, m
 	if !newer {
 		return Prompt, nil
 	}
-	ownText := func(e map[string]any) (string, map[string]any) {
-		msgs, _ := e["model_messages"].(map[string]any)
-		text, _ := e["base_instructions"].(string)
-		if text == "" {
-			text, _ = msgs["instructions_template"].(string)
-		}
-		return text, msgs
-	}
 	if s := sameGeneration(slug, func(yield func(string) bool) {
 		for k, e := range own {
 			if t, _ := ownText(e); t != "" && !yield(k) {
+				return
+			}
+		}
+		for k, e := range local {
+			if e.BaseInstructions != "" && !yield(k) {
 				return
 			}
 		}
@@ -166,6 +280,11 @@ func officialIn(own map[string]map[string]any, id string, newer bool) (string, m
 	}); s != "" {
 		if e, ok := own[s]; ok {
 			if text, msgs := ownText(e); text != "" {
+				return text, msgs
+			}
+		}
+		if e, ok := local[s]; ok {
+			if text, msgs := localBundledText(e, allowMsgs); text != "" {
 				return text, msgs
 			}
 		}
@@ -191,26 +310,26 @@ func bundledToolMode(slug string) string {
 // groups). Inheriting it keeps models trained on code mode (like
 // gpt-6.3-astra via a plugin or without a local models_cache.json) from
 // falling into deferred-namespace tool_search loops (#10188).
-func officialToolMode(own map[string]map[string]any, m catalog.Model) string {
+func officialToolMode(own map[string]map[string]any, local map[string]LocalBundledEntry, m catalog.Model) string {
 	if strings.HasPrefix(m.ID, "group/") {
 		if len(m.Members) == 0 {
 			return ""
 		}
-		tm := officialToolModeIn(own, m.Members[0])
+		tm := officialToolModeIn(own, local, m.Members[0])
 		if tm == "" {
 			return ""
 		}
 		for _, id := range m.Members[1:] {
-			if officialToolModeIn(own, id) != tm {
+			if officialToolModeIn(own, local, id) != tm {
 				return ""
 			}
 		}
 		return tm
 	}
-	return officialToolModeIn(own, m.ID)
+	return officialToolModeIn(own, local, m.ID)
 }
 
-func officialToolModeIn(own map[string]map[string]any, id string) string {
+func officialToolModeIn(own map[string]map[string]any, local map[string]LocalBundledEntry, id string) string {
 	if strings.HasPrefix(id, "group/") {
 		return ""
 	}
@@ -219,11 +338,21 @@ func officialToolModeIn(own map[string]map[string]any, id string) string {
 		tm, _ := own[s]["tool_mode"].(string)
 		return tm
 	}
+	if len(local) > 0 {
+		if s := longestPrefix(slug, maps.Keys(local)); s != "" {
+			return local[s].ToolMode
+		}
+	}
 	if s := longestPrefix(slug, maps.Keys(bundled())); s != "" {
 		return bundledToolMode(s)
 	}
 	if s := sameGeneration(slug, func(yield func(string) bool) {
 		for k := range own {
+			if !yield(k) {
+				return
+			}
+		}
+		for k := range local {
 			if !yield(k) {
 				return
 			}
@@ -237,6 +366,9 @@ func officialToolModeIn(own map[string]map[string]any, id string) string {
 		if e, ok := own[s]; ok {
 			tm, _ := e["tool_mode"].(string)
 			return tm
+		}
+		if e, ok := local[s]; ok {
+			return e.ToolMode
 		}
 		return bundledToolMode(s)
 	}
@@ -293,7 +425,7 @@ func sameGeneration(slug string, slugs func(func(string) bool)) string {
 // not its generation's text (sameGeneration): what magpie's own requests
 // send the ChatGPT backend stays what Codex itself would send.
 func Official(slug string) string {
-	text, _ := officialIn(nil, slug, false)
+	text, _ := officialIn(nil, nil, false, slug, false)
 	return text
 }
 
@@ -404,8 +536,14 @@ func CatalogUsed(ms []catalog.Model, effort string, used []string) []byte {
 // know "audio" as an input kind (TakesAudio), instead of the ones that read
 // this machine's catalogs (ReadersAudio).
 func CatalogUsedAudio(ms []catalog.Model, effort string, used []string, audio bool) []byte {
-	entries := entriesAt(ms, 0, effort, audio)
-	FitOwn(entries, used, OwnIn(ms))
+	return CatalogUsedWith(ms, CatalogOptions{Effort: effort, Used: used, Audio: audio})
+}
+
+// CatalogUsedWith renders models as a whole models.json using explicit options
+// (including optional local Codex bundled catalog entries).
+func CatalogUsedWith(ms []catalog.Model, opts CatalogOptions) []byte {
+	entries := entriesAtWith(ms, 0, opts)
+	FitOwn(entries, opts.Used, OwnIn(ms))
 	out := struct {
 		Models []any `json:"models"`
 	}{Models: entries}
@@ -597,6 +735,11 @@ func EntriesAt(ms []catalog.Model, after int, effort string) []any {
 	return entriesAt(ms, after, effort, ReadersAudio())
 }
 
+// EntriesAtWith is EntriesAt with explicit CatalogOptions.
+func EntriesAtWith(ms []catalog.Model, after int, opts CatalogOptions) []any {
+	return entriesAtWith(ms, after, opts)
+}
+
 // AudioFrom is the first Codex whose input_modalities takes "audio":
 // InputModality::Audio (codex-rs protocol/src/openai_models.rs, added in
 // openai/codex#33982, 56395bddaf; first released in rust-v0.145.0, while
@@ -663,6 +806,10 @@ func inputKinds(m catalog.Model, audio bool) []string {
 }
 
 func entriesAt(ms []catalog.Model, after int, effort string, audio bool) []any {
+	return entriesAtWith(ms, after, CatalogOptions{Effort: effort, Audio: audio})
+}
+
+func entriesAtWith(ms []catalog.Model, after int, opts CatalogOptions) []any {
 	own := CacheEntries()
 	v1 := V1()
 	work := settings.Load().ForAgent("codex")
@@ -672,7 +819,9 @@ func entriesAt(ms []catalog.Model, after int, effort string, audio bool) []any {
 		priority := after + i + 1
 		// magpie's own entry for m, which an entry of Codex's or a
 		// vendor's takes a field from where it lacks one Codex needs
-		made := func() *model { return madeEntry(own, m, priority, work, autoReview, v1, effort, audio) }
+		made := func() *model {
+			return madeEntry(own, opts.LocalBundled, opts.AllowLocalMessages, m, priority, work, autoReview, v1, opts.Effort, opts.Audio)
+		}
 		if slug, ok := OwnSlug(m); ok && own[slug] != nil {
 			raw := own[slug]
 			e := ownEntry(raw, m.ID, shownName(m), priority)
@@ -703,7 +852,7 @@ func entriesAt(ms []catalog.Model, after int, effort string, audio bool) []any {
 			entries = append(entries, e)
 			continue
 		}
-		if e, ok := listedEntry(m, priority, work, autoReview, v1, effort, audio); ok {
+		if e, ok := listedEntry(m, priority, work, autoReview, v1, opts.Effort, opts.Audio); ok {
 			complete(e, made)
 			entries = append(entries, e)
 			continue
@@ -716,8 +865,8 @@ func entriesAt(ms []catalog.Model, after int, effort string, audio bool) []any {
 // madeEntry is the entry magpie makes for m, at priority, where neither
 // Codex's own cache nor m's vendor gives one: the model as magpie knows it,
 // with every field Codex requires.
-func madeEntry(own map[string]map[string]any, m catalog.Model, priority int, work settings.Settings, autoReview string, v1 bool, effort string, audio bool) *model {
-	text, msgs := officialFor(own, m)
+func madeEntry(own map[string]map[string]any, local map[string]LocalBundledEntry, allowMsgs bool, m catalog.Model, priority int, work settings.Settings, autoReview string, v1 bool, effort string, audio bool) *model {
+	text, msgs := officialFor(own, local, allowMsgs, m)
 	// a routing group's description is the user's note on it, where they
 	// wrote one (asterwyx on X: the group's description should say
 	// what Codex's catalog says of it), else its name; it still ends
@@ -728,7 +877,7 @@ func madeEntry(own map[string]map[string]any, m catalog.Model, priority int, wor
 		Instructions: text, Messages: msgs, Efforts: []level{},
 		Shell: "unified_exec", Visibility: "list", InAPI: true, Priority: priority,
 		ApplyPatch: "freeform", Tools: []string{}, Modalities: inputKinds(m, audio),
-		Tiers: []tier{}, SearchTool: true, ToolMode: officialToolMode(own, m), Parallel: true,
+		Tiers: []tier{}, SearchTool: true, ToolMode: officialToolMode(own, local, m), Parallel: true,
 		AutoReview: autoReview, EffectivePct: effectivePct,
 	}
 	if e.AutoReview == settings.CodexAutoReviewSession {
@@ -856,7 +1005,7 @@ func madeEntry(own map[string]map[string]any, m catalog.Model, priority int, wor
 		}
 		e.Efforts = append(e.Efforts, l)
 	}
-	e.AgentsEffort = agentsEffort(own, m)
+	e.AgentsEffort = agentsEffort(own, local, m)
 	if len(m.Efforts) > 0 {
 		// Ultra chosen for new sessions starts this model at Ultra too,
 		// where it lists it
@@ -1114,7 +1263,7 @@ func WithBareSlugs(b []byte) []byte {
 // an entry has none, so the same model under magpie's id would otherwise
 // run at max where OpenAI's runs at xhigh (#1108). Only a model offering
 // Ultra and the effort itself gets it; "" otherwise.
-func agentsEffort(own map[string]map[string]any, m catalog.Model) string {
+func agentsEffort(own map[string]map[string]any, local map[string]LocalBundledEntry, m catalog.Model) string {
 	if !slices.Contains(m.Efforts, "ultra") {
 		return ""
 	}
@@ -1123,7 +1272,12 @@ func agentsEffort(own map[string]map[string]any, m catalog.Model) string {
 		slug = slug[i+1:]
 	}
 	slug = catalog.TrimDated(slug)
-	ef, _ := own[slug]["multi_agent_reasoning_effort"].(string)
+	var ef string
+	if entry, ok := own[slug]; ok {
+		ef, _ = entry["multi_agent_reasoning_effort"].(string)
+	} else if len(local) > 0 {
+		ef = local[slug].MultiAgentReasoningEffort
+	}
 	if ef == "" || !slices.Contains(m.Efforts, ef) {
 		return ""
 	}

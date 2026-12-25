@@ -57,6 +57,7 @@ const (
 type CodexReader struct {
 	Kind    string `json:"kind"`
 	Version string `json:"version,omitempty"`
+	bin     string
 }
 
 // codexReaders are the Codexes that read the config at at: the CLI on
@@ -72,26 +73,46 @@ var codexReaders = func(at place) []CodexReader {
 	var out []CodexReader
 	if bin, _ := (&Agent{ID: "codex", Bin: "codex"}).cliBin(); bin != "" {
 		real, _ := throughShim(bin)
-		out = append(out, CodexReader{Kind: "cli", Version: installedVersion(real)})
+		out = append(out, CodexReader{Kind: "cli", Version: installedVersion(real), bin: real})
 	}
 	app := desktopApps["codex"]
 	switch runtime.GOOS {
 	case "darwin":
 		for _, bundle := range macBundles(app) {
 			if v, ok := bundledCodexVersion(bundle, app.id); ok {
-				out = append(out, CodexReader{Kind: "app", Version: v})
+				out = append(out, CodexReader{Kind: "app", Version: v, bin: bundledCodexBin(bundle)})
 			}
 		}
 	case "windows":
 		if pkg, _ := storeAppPackage(windowsStorePackages(), app.store, app.publisher); pkg != "" {
-			out = append(out, CodexReader{Kind: "app", Version: storeCodexVersion(windowsStorePackageRoot(pkg))})
+			root := windowsStorePackageRoot(pkg)
+			out = append(out, CodexReader{Kind: "app", Version: storeCodexVersion(root), bin: storeCodexBin(root)})
 		}
 	case "linux":
 		if dir := app.linuxDir(); dir != "" {
-			out = append(out, CodexReader{Kind: "app", Version: installedVersion(filepath.Join(dir, "resources", "codex"))})
+			bin := filepath.Join(dir, "resources", "codex")
+			found := ""
+			if isFile(bin) {
+				found = bin
+			}
+			out = append(out, CodexReader{Kind: "app", Version: installedVersion(bin), bin: found})
 		}
 	}
 	return append(out, extensionCodexReaders(at.home)...)
+}
+
+// storeCodexBin returns the Store app's bundled codex.exe path if it exists.
+func storeCodexBin(root string) string {
+	if !filepath.IsAbs(root) {
+		return ""
+	}
+	for _, parts := range [][]string{{root, "app", "resources", "codex.exe"}, {root, "resources", "codex.exe"}} {
+		bin := filepath.Join(parts...)
+		if isFile(bin) {
+			return bin
+		}
+	}
+	return ""
 }
 
 // storeCodexVersion reads the Store app's own CLI, not its AppX version
@@ -131,7 +152,8 @@ func extensionCodexReaders(home string) []CodexReader {
 			if !x.IsDir() || !strings.HasPrefix(n, "openai.chatgpt-") || obsolete[x.Name()] {
 				continue
 			}
-			out = append(out, CodexReader{Kind: "ide", Version: extensionCodexVersion(filepath.Join(root, x.Name()))})
+			dir := filepath.Join(root, x.Name())
+			out = append(out, CodexReader{Kind: "ide", Version: extensionCodexVersion(dir), bin: extensionCodexBin(dir)})
 		}
 	}
 	return out
@@ -153,6 +175,76 @@ func extensionCodexVersion(dir string) string {
 }
 
 var codexPackageVersionRe = lazyre.New(`"version"\s*:\s*"([^"]+)"`)
+
+// extensionCodexBin returns the codex executable shipped inside an editor
+// extension directory, preferring the current OS/arch target directory when
+// multiple targets are present; "" when none exists.
+func extensionCodexBin(dir string) string {
+	name := "codex"
+	if runtime.GOOS == "windows" {
+		name = "codex.exe"
+	}
+	paths, _ := filepath.Glob(filepath.Join(dir, "bin", "*", name))
+	slices.SortStableFunc(paths, func(a, b string) int {
+		am, bm := extTargetMatchesHost(filepath.Base(filepath.Dir(a))), extTargetMatchesHost(filepath.Base(filepath.Dir(b)))
+		if am == bm {
+			return 0
+		}
+		if am {
+			return -1
+		}
+		return 1
+	})
+	paths = append(paths, filepath.Join(dir, "bin", name))
+	for _, p := range paths {
+		if isFile(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+func extTargetMatchesHost(target string) bool {
+	t := strings.ToLower(target)
+	switch runtime.GOOS {
+	case "darwin":
+		if !strings.Contains(t, "darwin") && !strings.Contains(t, "macos") {
+			return false
+		}
+	case "windows":
+		if !strings.Contains(t, "windows") && !strings.Contains(t, "win32") {
+			return false
+		}
+	default:
+		if !strings.Contains(t, runtime.GOOS) {
+			return false
+		}
+	}
+	switch runtime.GOARCH {
+	case "arm64":
+		return strings.Contains(t, "arm64") || strings.Contains(t, "aarch64")
+	case "amd64":
+		return strings.Contains(t, "amd64") || strings.Contains(t, "x86_64") || strings.Contains(t, "x64")
+	default:
+		return strings.Contains(t, runtime.GOARCH)
+	}
+}
+
+// bundledCodexBin returns the codex executable shipped inside a macOS app
+// bundle, "" when none exists.
+func bundledCodexBin(bundle string) string {
+	for _, parts := range [][]string{
+		{bundle, "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex"},
+		{bundle, "Contents", "Resources", "codex-cli", "bin", "codex"},
+		{bundle, "Contents", "Resources", "codex"},
+	} {
+		p := filepath.Join(parts...)
+		if isFile(p) {
+			return p
+		}
+	}
+	return ""
+}
 
 // bundledCodexVersion is the version of the codex a Codex app bundle
 // ships (Contents/Resources/codex-cli/codex-package.json, "version":
@@ -179,7 +271,10 @@ func bundledCodexVersion(bundle, id string) (v string, ok bool) {
 // audio, as a word one Codex doesn't know fails its whole config. None
 // found is unknown, as for codexAsyncBlocked.
 func codexAudioAt(at place) bool {
-	rs := codexReaders(at)
+	return codexAudioOf(codexReaders(at))
+}
+
+func codexAudioOf(rs []CodexReader) bool {
 	return len(rs) > 0 && !slices.ContainsFunc(rs, func(r CodexReader) bool { return !codexcat.TakesAudio(r.Version) })
 }
 

@@ -290,7 +290,15 @@ func codexProfileOn(at place, path, catalogPath string) *Agent {
 	// the catalog as Codex reads it from this file: beside it, so by name
 	catalogRef := filepath.Base(catalogPath)
 	list := func() []byte {
-		return codexcat.CatalogUsedAudio(magpieModels("codex"), get("model_reasoning_effort"), nil, codexAudioAt(at))
+		ms := magpieModels("codex")
+		rs := codexReaders(at)
+		local, allowMsgs := codexLocalBundledWith(at, rs, ms, true)
+		return codexcat.CatalogUsedWith(ms, codexcat.CatalogOptions{
+			Effort:             get("model_reasoning_effort"),
+			Audio:              codexAudioOf(rs),
+			LocalBundled:       local,
+			AllowLocalMessages: allowMsgs,
+		})
 	}
 	ownList := func() []byte {
 		cur, _ := edit.Read(catalogPath)
