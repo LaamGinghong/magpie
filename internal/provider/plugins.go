@@ -182,6 +182,13 @@ func PluginForTest(id, pluginID string) Provider {
 	return Provider{ID: id, Account: &Account{Agent: "plugin", User: id, plugin: &pp}}
 }
 
+// PluginModelsForTest attaches models to a test plugin account (PluginForTest).
+func (a *Account) PluginModelsForTest(models ...plugin.Model) {
+	if a != nil && a.plugin != nil {
+		a.plugin.Models = models
+	}
+}
+
 // PluginAccountForTest is PluginForTest for the plugin's account key
 // (provider or provider#slot), as a candidate of one account is.
 func PluginAccountForTest(id, pluginID, key string) Provider {
@@ -470,6 +477,26 @@ func PluginTiers(p Provider, model string) []string {
 	return m.ServiceTiers
 }
 
+// PluginImageDetailOriginal reports whether p's plugin declares that model
+// accepts detail: "original" on Responses image inputs (m.imageDetailOriginal).
+func PluginImageDetailOriginal(p Provider, model string) bool {
+	if !p.IsPlugin() {
+		return false
+	}
+	pp, ok := PluginOf(p.ID)
+	if !ok {
+		pp = *p.Account.plugin
+	}
+	m, ok := pluginModel(pp, model)
+	return ok && imageDetailOriginalOn(pp.ID, m)
+}
+
+// imageDetailOriginalOn reports whether plugin pp's model m declares
+// original-detail image support on a Responses protocol.
+func imageDetailOriginalOn(pp string, m plugin.Model) bool {
+	return m.ImageDetailOriginal && slices.Contains(pluginProtocols(pp, m), Responses)
+}
+
 // pluginTierOn reports whether the plugin says its vendor serves m at tier,
 // on a Chat or Responses API, where the gateway sends it as service_tier
 // (forwardTranslated); a model on another API is sent no tier.
@@ -498,8 +525,9 @@ func pluginCatalog(pp plugin.Provider) []catalog.Model {
 			// serves a decision API (pp.Decide)
 			Decides: pp.Decide && m.Decides,
 			// the tiers it says its vendor serves the model at (#2514)
-			Tiers:    m.ServiceTiers,
-			AgentsV1: m.AgentsV1,
+			Tiers:               m.ServiceTiers,
+			AgentsV1:            m.AgentsV1,
+			ImageDetailOriginal: imageDetailOriginalOn(pp.ID, m),
 		}
 		// a limit under catalog.LeastWindow (512, H20 on Discord) is none:
 		// the other one, or models.dev, answers (ListedWindow)

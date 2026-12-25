@@ -141,6 +141,9 @@ type Model struct {
 	ServiceTiers []string `json:"serviceTiers,omitempty"`
 	// AgentsV1 asks Codex to hand subagents plain text tasks on this model.
 	AgentsV1 bool `json:"agentsV1,omitempty"`
+	// ImageDetailOriginal tells Codex this model accepts original-detail
+	// image inputs (supports_image_detail_original) when image input is enabled.
+	ImageDetailOriginal bool `json:"imageDetailOriginal,omitempty"`
 	// Decides is set by the plugin on a model that answers System One's
 	// questions rather than a conversation (m.decides: a decision model
 	// not named jev-…, Clef or a vendor's own). It counts only where the

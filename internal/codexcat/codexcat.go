@@ -556,10 +556,10 @@ type model struct {
 	// deepSeek); Codex's default, auto, otherwise, where a value the user
 	// put in by hand stays (Keep).
 	Summary string `json:"default_reasoning_summary,omitempty" keep:"unset"`
-	// Codex may send an image at its original detail: on a DeepSeek model
-	// that takes images, as DeepSeek's setup says. A true the user put in
-	// stays (Keep).
-	DetailOriginal bool `json:"supports_image_detail_original,omitempty" keep:"true"`
+	// Codex may send an image at its original detail: on a DeepSeek model on
+	// DeepSeek's own API that takes images, or on a plugin model that declares
+	// imageDetailOriginal: true while image input is enabled.
+	DetailOriginal bool `json:"supports_image_detail_original,omitempty"`
 }
 
 // deepSeekModel is a DeepSeek model of the V4 line on any host
@@ -574,6 +574,10 @@ func deepSeek(id string) bool {
 		return false
 	}
 	return deepSeekModel.MatchString(id[strings.LastIndex(id, "/")+1:])
+}
+
+func isRoutingGroup(id string) bool {
+	return strings.HasPrefix(id, "group/") || strings.HasPrefix(id, "auto/")
 }
 
 // Entries renders models as models.json entries, ranked after the first
@@ -697,6 +701,9 @@ func entriesAt(ms []catalog.Model, after int, effort string, audio bool) []any {
 			Compacts(e, settings.AtPercent(at, work.CompactPercent("codex")), true)
 			if v1 || m.AgentsV1 {
 				Stamp(e)
+			}
+			if m.Images && m.ImageDetailOriginal && !isRoutingGroup(m.ID) {
+				e["supports_image_detail_original"] = true
 			}
 			AutoReview(e, autoReview)
 			complete(e, made)
@@ -822,6 +829,9 @@ func madeEntry(own map[string]map[string]any, m catalog.Model, priority int, wor
 		// may refuse it, as OpenCode Go does with 400 "invalid image
 		// detail" (qiu_eth)
 		e.DetailOriginal = m.Images && strings.HasPrefix(m.ID, "deepseek/")
+	}
+	if m.Images && m.ImageDetailOriginal && !isRoutingGroup(m.ID) {
+		e.DetailOriginal = true
 	}
 	levels := Levels(m)
 	if e.MultiAgent == "" && ultraHere(m) {
@@ -2029,6 +2039,9 @@ func listedEntry(m catalog.Model, priority int, work settings.Settings, autoRevi
 		Stamp(e)
 	} else if _, ok := e["multi_agent_version"]; !ok && m.AgentsV2 {
 		e["multi_agent_version"] = "v2"
+	}
+	if m.Images && m.ImageDetailOriginal && !isRoutingGroup(m.ID) {
+		e["supports_image_detail_original"] = true
 	}
 	AutoReview(e, autoReview)
 	if autoReview == settings.CodexAutoReviewSession {

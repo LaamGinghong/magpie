@@ -6119,7 +6119,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			attemptBody = webpAsJPEG(from, attemptBody)
 		}
 		// Codex's detail "original" goes only where it is taken (qiu_eth)
-		if from == provider.Responses && !takesOriginalDetail(c.p) {
+		if from == provider.Responses && !takesOriginalDetail(c.p, c.model) {
 			attemptBody = originalAsHigh(attemptBody)
 		}
 		// a value masking swapped for a placeholder: the model is told to

@@ -5202,6 +5202,9 @@ type Entry struct {
 	Reasonless bool `json:"-"`
 	// AgentsV1 carries a provider plugin's choice for this model.
 	AgentsV1 bool `json:"-"`
+	// ImageDetailOriginal carries a provider plugin's declaration that this
+	// model accepts original-detail image inputs in Codex.
+	ImageDetailOriginal bool `json:"-"`
 	// AgentsV2 is set on a model offering Codex's Ultra that no ChatGPT
 	// account answers for (a group's: none of its members): Codex is told
 	// multi-agent V2 for it, so Ultra hands work to its agents, whose
@@ -5615,7 +5618,7 @@ func sharedEntry(p *Provider, m catalog.Model, s settings.Settings) Entry {
 	name := cmp.Or(m.Name, m.ID)
 	e := Entry{ID: p.ID + "/" + m.ID, Model: m.ID, Family: p.Family, Name: name, Efforts: effortsOf(m), Provider: p,
 		Images: images, ImageInput: imageInput, Context: ctx, WindowSet: p.ContextOf(m.ID) > 0, MaxContext: m.MaxContext, Output: output, OutputSet: outputOf(s, p.ID, m.ID) > 0, Free: m.Free, Rate: m.Rate, RateWas: m.RateWas, Tag: m.Tag, Tiers: m.Tiers, Released: m.Released,
-		Inputs: InputsOf(m), Outputs: m.OutputModalities, Codex: m.Codex, AgentsV1: m.AgentsV1,
+		Inputs: InputsOf(m), Outputs: m.OutputModalities, Codex: m.Codex, AgentsV1: m.AgentsV1, ImageDetailOriginal: m.ImageDetailOriginal,
 		AlwaysThinks: m.AlwaysThinks, DynamicTools: m.DynamicTools, DefaultEffort: m.DefaultEffort}
 	lv, ok := catalog.CodexLevels(m.Codex)
 	// A relay's Codex entry with empty supported_reasoning_levels (e.g.

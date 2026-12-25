@@ -3119,6 +3119,7 @@ async function info(id, key, strict, limit, quiet, signal, refresh, local) {
       },
       variants: m.variants ?? was?.variants ?? {},
       ...(m.multiAgentVersion === "v1" ? { multiAgentVersion: "v1" } : {}),
+      ...(m.imageDetailOriginal !== undefined ? { imageDetailOriginal: m.imageDetailOriginal === true } : {}),
       // what the config itself says of the model's sampling, as Factory's
       // config models say temperature of their OpenAI route (plugins#154)
       ...(m.temperature !== undefined ? { temperature: m.temperature } : {}),
@@ -3828,6 +3829,7 @@ function rowOf(id, a, keys, stored, p, own) {
         cost: m.cost,
         variants: Object.keys(m.variants ?? {}),
         agentsV1: m.multiAgentVersion === "v1",
+        imageDetailOriginal: m.imageDetailOriginal === true,
         free: m.free === true,
         // what a request costs of the plan's credits, as a multiple,
         // and before a discount running now (Qoder's price_factor)

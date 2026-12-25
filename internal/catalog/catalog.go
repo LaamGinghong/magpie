@@ -74,6 +74,9 @@ type Model struct {
 	Endpoints []string `json:"-"`
 	// Images is set on a model that takes images as input.
 	Images bool `json:",omitempty"`
+	// ImageDetailOriginal is a plugin's explicit declaration that this model
+	// accepts original-detail image inputs in Codex when image input is enabled.
+	ImageDetailOriginal bool `json:",omitempty"`
 	// ImageInput is the source's explicit answer; nil means it did not say.
 	ImageInput *bool `json:",omitempty"`
 	// ImageCountBudget is the least number of images one request may carry,

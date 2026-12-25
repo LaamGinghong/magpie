@@ -576,6 +576,7 @@ func modelsOfEntries(agent string, shown []provider.Entry, labels, vendors []str
 		if codexCatalog {
 			m.Apart = apart[i]
 			m.AgentsV1 = e.AgentsV1
+			m.ImageDetailOriginal = e.Group == "" && e.Images && e.ImageDetailOriginal
 			if m.Name = vendors[i]; labels[i] != vendors[i] {
 				m.Shown = labels[i]
 			}
