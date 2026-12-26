@@ -98,10 +98,10 @@ func sealedCompactions(body []byte) []string {
 }
 
 // carriesCompaction is whether c's provider can be asked Codex's own
-// compaction for model: its wire carries it, and model is asked on
-// Responses there.
+// compaction for model: its wire carries it for model, and model is asked
+// on Responses there.
 func (s *Server) carriesCompaction(p provider.Provider, model string) bool {
-	return p.CarriesCompaction() && slices.Contains(s.usable(p, model), provider.Responses)
+	return p.CarriesCompactionOn(model) && slices.Contains(s.usable(p, model), provider.Responses)
 }
 
 // compactsNatively is whether a Codex compaction for model at p goes to it
@@ -397,11 +397,11 @@ func saveCheckpoints() {
 // last resort an account whose list lacks the model is. Its row goes from
 // left to the order with it, so the Routing page doesn't tell it both
 // tried and unlisted, skipped.
-func checkpointReaders(cands []candidate, pl planned, cp checkpointWriter) (_ []candidate, _ planned, left bool) {
+func (s *Server) checkpointReaders(cands []candidate, pl planned, cp checkpointWriter) (_ []candidate, _ planned, left bool) {
 	// behind a remote magpie, the provider there that sealed it too
-	writes := func(c candidate) bool { return c.sameVendor(cp.Who, cp.Model) }
+	writes := func(c candidate) bool { return c.sameVendor(cp.Who, cp.Model) && s.carriesCompaction(c.p, c.model) }
 	now := time.Now()
-	reads := func(c candidate) bool { return writes(c) || poolReader(c, cp, now) }
+	reads := func(c candidate) bool { return writes(c) || (poolReader(c, cp, now) && s.carriesCompaction(c.p, c.model)) }
 	kept, pl, ok := keepCandidates(cands, pl, reads)
 	kept, pl.order = writerFirst(kept, pl.order, writes, now)
 	var found []candidate
@@ -633,6 +633,15 @@ func checkpointGone(model, what string, cp checkpointWriter) (why, fix string) {
 	if _, off := provider.ModelDisabled(*p, served); off {
 		return fmt.Sprintf("%s/%s is disabled", p.ID, served), fmt.Sprintf("enable %s/%s again", p.ID, served)
 	}
+	if cp.Model != "" {
+		if !p.CarriesCompactionOn(cp.Model) {
+			return fmt.Sprintf("%s/%s no longer carries native compaction", p.ID, cp.Model),
+				fmt.Sprintf("re-enable native compaction support on %s/%s", p.ID, cp.Model)
+		}
+	} else if !p.CarriesCompaction() {
+		return fmt.Sprintf("%s no longer carries native compaction", p.ID),
+			fmt.Sprintf("re-enable native compaction support on %s", p.ID)
+	}
 	if _, kid, isKey := strings.Cut(cp.Who, "#"); isKey {
 		for _, k := range p.KeyList() {
 			if k.ID != kid {
@@ -650,7 +659,7 @@ func checkpointGone(model, what string, cp checkpointWriter) (why, fix string) {
 	}
 	user := strings.TrimPrefix(cp.Who, cp.Provider+"@")
 	agent := cp.Provider
-	if p.Account != nil && p.Account.Agent != "" {
+	if p.Account != nil && p.Account.Agent != "" && !p.IsPlugin() {
 		agent = p.Account.Agent
 	}
 	for _, l := range provider.Logins(agent) {

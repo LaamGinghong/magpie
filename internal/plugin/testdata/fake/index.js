@@ -239,6 +239,13 @@ export const FakePlugin = async ({ client, magpie }) => ({
     if (process.env.FAKE_DEFERRED) cfg.provider[ID].deferredTools = true
     // $FAKE_PASSTHROUGH: the provider wants the agent's request as sent
     if (process.env.FAKE_COMPACTION) cfg.provider[ID].compaction = true
+    // $FAKE_COMPACTION_MODELS: per-model compaction flags in config, e.g. "fake-resp=true,grok-4.7=false"
+    for (const pair of (process.env.FAKE_COMPACTION_MODELS || "").split(",").filter(Boolean)) {
+      const [id, val] = pair.split("=")
+      if (cfg.provider[ID].models[id] && (val === "true" || val === "false")) {
+        cfg.provider[ID].models[id].compaction = val === "true"
+      }
+    }
     // $FAKE_SEALS: its upstream seals Codex's subagent tasks (#10456)
     if (process.env.FAKE_SEALS) cfg.provider[ID].seals = true
     if (process.env.FAKE_PASSTHROUGH) cfg.provider[ID].passthrough = true
@@ -708,6 +715,13 @@ export const FakePlugin = async ({ client, magpie }) => ({
       if (process.env.FAKE_TIERS) {
         p.models["fake-1"] = { ...p.models["fake-1"], serviceTiers: ["priority", { id: "ultrafast" }, "", 7, "priority"] }
         if (p.models["fake-resp"]) p.models["fake-resp"] = { ...p.models["fake-resp"], serviceTiers: ["ultrafast"] }
+      }
+      // $FAKE_COMPACTION_HOOK: per-model compaction flags returned by provider.models hook
+      for (const pair of (process.env.FAKE_COMPACTION_HOOK || "").split(",").filter(Boolean)) {
+        const [id, val] = pair.split("=")
+        if (p.models[id] && (val === "true" || val === "false")) {
+          p.models[id] = { ...p.models[id], compaction: val === "true" }
+        }
       }
       // $FAKE_MODELS: the vendor's list, whose answer names one more model
       // (asked with ?refresh=1 when magpie said the user refreshes the list)

@@ -3134,6 +3134,9 @@ async function info(id, key, strict, limit, quiet, signal, refresh, local) {
       // and one its upstream runs a web search tool for, offered on its
       // Anthropic or Responses API (#1836)
       ...(typeof m.searchTool === "boolean" ? { searchTool: m.searchTool } : was?.searchTool !== undefined ? { searchTool: was.searchTool } : {}),
+      // and whether this model's upstream carries Responses compaction_trigger
+      // and sealed compaction items (overrides Provider.compaction when set)
+      ...(typeof m.compaction === "boolean" ? { compaction: m.compaction } : was?.compaction !== undefined ? { compaction: was.compaction } : {}),
       // and its own few words (tagOf), as the models hook's are
       ...(typeof m.tag === "string" ? { tag: m.tag } : was?.tag !== undefined ? { tag: was.tag } : {}),
       // and the other APIs its vendor serves it on, by their AI SDK packages
@@ -3854,6 +3857,9 @@ function rowOf(id, a, keys, stored, p, own) {
         // other models don't (Command Code's, #1836): searches below
         // the provider, model by model
         searchTool: m.searchTool === true,
+        // whether this model's upstream carries Responses compaction_trigger
+        // and sealed compaction items; omitted inherits provider.compaction
+        ...(typeof m.compaction === "boolean" ? { compaction: m.compaction } : {}),
         // its own few words, drawn by its load badge ("" for none)
         tag: tagOf(m.tag),
         // the other APIs its vendor serves it on besides npm's, by their AI

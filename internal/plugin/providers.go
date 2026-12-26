@@ -155,6 +155,12 @@ type Model struct {
 	// (m.searchTool): Provider.Searches for that model alone, for a
 	// provider only some of whose models search (Command Code's, #1836).
 	SearchTool bool `json:"searchTool,omitempty"`
+	// Compaction says whether this model's upstream carries Responses
+	// compaction_trigger and sealed compaction items (m.compaction): true
+	// opts a Responses model in even when Provider.Compaction is false,
+	// false opts it out when Provider.Compaction is true, and nil inherits
+	// Provider.Compaction.
+	Compaction *bool `json:"compaction,omitempty"`
 	// Tag is the plugin's own few words on the model (m.tag: "1M context",
 	// "fast, cheap"), drawn beside its load badge to tell it apart (Axel
 	// Burks on Discord). The host gives it as one line of plain text of at

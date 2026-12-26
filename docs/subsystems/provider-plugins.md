@@ -1010,18 +1010,36 @@ above holds it. Tests: `TestCommandOnlyPackageIsNoPlugin`,
 ## Native Responses compaction
 
 A provider config may declare `compaction: true` when its Responses API accepts
-`compaction_trigger` and returns sealed `compaction` items. This capability is
-independent of `passthrough` and does not enable the user setting. The provider
-editor exposes its existing Advanced > Compaction checkbox; `NativeCompaction`
-controls whether Codex's trigger reaches the plugin or magpie writes a summary.
+`compaction_trigger` and returns sealed `compaction` items. Individual models
+may also declare `compaction: true` or `compaction: false` on their model entry
+(in `config.provider[id].models[modelId]` or returned by `provider.models`):
+`true` opts a Responses model in even when the provider omits `compaction: true`
+(exposing the provider's compaction switch once at least one Responses model
+opts in), `false` opts a model out when the provider declares `compaction: true`,
+and omitting it inherits the provider declaration. Per-model `compaction: true`
+applies only to models served on Responses; opt-in plugins should also mark
+supported models in their static `config` defaults when possible so a cold-start
+`fellBack` list does not temporarily clear `CarriesCompaction`.
+
+This capability is independent of `passthrough` and does not enable the user
+setting. The provider editor exposes its existing Advanced > Compaction checkbox;
+`NativeCompaction` controls whether Codex's trigger reaches the plugin for
+models that carry compaction or magpie writes a summary. Models that do not
+carry compaction keep magpie's local summary even when `NativeCompaction` is on
+for the provider, and a sealed compaction written by a supported model is not
+forwarded to another model on the same account that does not carry compaction
+(aside calls strip the seal; conversation turns return a checkpoint error).
 The existing compaction watcher records the final streamed item even when
 `response.completed.output` is empty, and subsequent requests stay with its writer.
 Plugins remain ineligible for the separate `/responses/compact` endpoint.
-`TestPluginNativeCompactionRoundTrip`, `TestPluginCompactionOffSummarises` and
-`TestPluginCompactionCapability` exercise this contract.
+`TestPluginNativeCompactionRoundTrip`, `TestPluginCompactionOffSummarises`,
+`TestPluginPerModelNativeCompaction`, `TestPluginNativeCompactionOptOut`,
+`TestPluginCompactionCapability` and `TestPluginPerModelCompactionCapability`
+exercise this contract.
 
 The declaration belongs in the plugin's existing `config` hook as
-`config.provider[id].compaction = true`; it adds no manifest or `settings.yaml`
+`config.provider[id].compaction = true` and/or per-model `compaction: true|false`
+(in `config` or `provider.models`); it adds no manifest or `settings.yaml`
 field. Users can also use the existing CLI:
 
 ```sh

@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yetone/magpie/internal/plugin"
 )
 
 // Codex's own compaction (#1099) is offered only where the wire carries
@@ -95,6 +97,7 @@ func TestSetNativeCompaction(t *testing.T) {
 }
 
 func TestPluginCompactionCapability(t *testing.T) {
+	isolate(t)
 	p := PluginForTest("relay", "relay")
 	p.Responses = "https://relay.example/v1"
 	if p.CarriesCompaction() {
@@ -110,5 +113,73 @@ func TestPluginCompactionCapability(t *testing.T) {
 	p.NativeCompaction = true
 	if !p.CompactsOn("m") {
 		t.Fatal("enabled plugin cannot compact")
+	}
+}
+
+func TestPluginPerModelCompactionCapability(t *testing.T) {
+	isolate(t)
+	yes, no := true, false
+
+	// Opt-in: provider does not declare compaction, only selected Responses models do.
+	p := PluginForTest("ark", "ark")
+	p.Responses = "plugin://ark/v1"
+	p.Chat = "plugin://ark/v1"
+	p.Account.plugin.Models = []plugin.Model{
+		{ID: "gpt-6", NPM: "@ai-sdk/openai", Compaction: &yes, Former: []string{"gpt-6-old"}},
+		{ID: "dual-resp", NPM: "@ai-sdk/anthropic", Also: []string{"@ai-sdk/openai"}, Compaction: &yes},
+		{ID: "deepseek", NPM: "@ai-sdk/openai"},
+		{ID: "chat-only", NPM: "@ai-sdk/openai-compatible", Compaction: &yes},
+	}
+	if !p.CarriesCompaction() {
+		t.Fatal("opt-in plugin with a Responses compaction model should carry compaction")
+	}
+	if !p.CarriesCompactionOn("gpt-6") || !p.CarriesCompactionOn("gpt-6-old") || !p.CarriesCompactionOn("dual-resp") {
+		t.Fatal("opted-in Responses models (including former id and also-Responses) should carry compaction")
+	}
+	if p.CarriesCompactionOn("deepseek") || p.CarriesCompactionOn("unlisted") {
+		t.Fatal("undeclared or unlisted models must not carry compaction under opt-in")
+	}
+	if p.CarriesCompactionOn("chat-only") {
+		t.Fatal("non-Responses model marked compaction:true must not carry compaction")
+	}
+	if p.CompactsOn("gpt-6") {
+		t.Fatal("per-model capability must not enable NativeCompaction by itself")
+	}
+	p.NativeCompaction = true
+	if !p.CompactsOn("gpt-6") || !p.CompactsOn("gpt-6-old") || !p.CompactsOn("dual-resp") {
+		t.Fatal("enabled opt-in plugin must compact opted-in Responses models")
+	}
+	if p.CompactsOn("deepseek") || p.CompactsOn("chat-only") || p.CompactsOn("unlisted") {
+		t.Fatal("enabled opt-in plugin must not compact non-opted-in or non-Responses models")
+	}
+
+	// Non-Responses model alone marked compaction:true does not expose provider switch.
+	chatOnly := PluginForTest("chatp", "chatp")
+	chatOnly.Responses = "plugin://chatp/v1"
+	chatOnly.Account.plugin.Models = []plugin.Model{
+		{ID: "chat-only", NPM: "@ai-sdk/openai-compatible", Compaction: &yes},
+	}
+	if chatOnly.CarriesCompaction() {
+		t.Fatal("plugin with only non-Responses model marked compaction:true must not carry compaction")
+	}
+
+	// Opt-out: provider declares compaction:true, individual model sets compaction:false.
+	optOut := PluginForTest("optout", "optout")
+	optOut.Responses = "plugin://optout/v1"
+	optOut.Account.plugin.Compaction = true
+	optOut.Account.plugin.Models = []plugin.Model{
+		{ID: "gpt-6", NPM: "@ai-sdk/openai"},
+		{ID: "deepseek", NPM: "@ai-sdk/openai", Compaction: &no},
+		{ID: "chat-only", NPM: "@ai-sdk/openai-compatible"},
+	}
+	optOut.NativeCompaction = true
+	if !optOut.CarriesCompaction() || !optOut.CompactsOn("gpt-6") || !optOut.CompactsOn("unlisted") {
+		t.Fatal("provider-level compaction should still cover undeclared Responses and unlisted models")
+	}
+	if optOut.CarriesCompactionOn("deepseek") || optOut.CompactsOn("deepseek") {
+		t.Fatal("model explicitly marked compaction:false must opt out")
+	}
+	if optOut.CarriesCompactionOn("chat-only") || optOut.CompactsOn("chat-only") {
+		t.Fatal("listed non-Responses model must not carry compaction even under provider-level compaction:true")
 	}
 }
